@@ -31,17 +31,4 @@ Open a terminal and navigate to the frontend folder:
 2. Terminal B(optional): cd Final_Year_Project-main -> cd backend -> npx inngest-cli@latest dev -u http://localhost:3000/api/inngest
 3. Terminal C: cd Final_Year_Project-main -> cd frontend -> npm run dev
 
-
-### If the database disconnected:
-1. create a .env file in backend
-2. copy the following words into .env file:
-
-MONGODB_URI=mongodb+srv://456jackyabc_db_user:67583214Ab@cluster0.nqpplsz.mongodb.net
-TMDB_API_KEY=eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJhYzM0NGRjYWFjMDllZWE2NGExYzJjYzE1MWZiZDc1YiIsIm5iZiI6MTc5MDA1OTEwMi4yNTYsInN1YiI6IjZhYjIyMjVlNjI2MzJjODM2YTMzNmEyNyIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.8vBFzVShl-x6dweRWTiH2cIH52OQJ32Pi_rYRwIjgY0
-CLERK_PUBLISHABLE_KEY=pk_test_ZGVjZW50LXNhd2ZseS05ODQ0LmNsZXJrLmFjY291bnRzLmRldiQ
-CLERK_SECRET_KEY=sk_test_MkAIeagp49x3PPtYIjte85eD6I0nTCb2Kh7Au8OoVN
-CLERK_WEBHOOK_SECRET=
-INNGEST_DEV=1
-
-3. Restart the terminal
       
