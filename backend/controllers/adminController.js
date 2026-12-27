@@ -54,7 +54,7 @@ export const getAllBookings = async (req, res) => {
 export const updateShow = async (req, res) => {
     try {
         const { showPrice } = req.body
-        const show = await Show.findByIdAndUpdate(req.params.id, { showPrice }, { new: true }).populate('movie')
+        const show = await Show.findByIdAndUpdate(req.params.id, { showPrice }, { returnDocument: 'after' }).populate('movie')
         if (!show) {
             return res.json({ success: false, message: 'Show not found' })
         }
@@ -78,7 +78,7 @@ export const deleteShow = async (req, res) => {
 
 export const updateBooking = async (req, res) => {
     try {
-        const booking = await Booking.findByIdAndUpdate(req.params.id, { isPaid: req.body.isPaid }, { new: true })
+        const booking = await Booking.findByIdAndUpdate(req.params.id, { isPaid: req.body.isPaid }, { returnDocument: 'after' })
         if (!booking) {
             return res.json({ success: false, message: 'Booking not found' })
         }

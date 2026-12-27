@@ -145,7 +145,7 @@ export const renameUser = async (req, res) => {
         const user = await User.findByIdAndUpdate(
             userId,
             { name, email, image, role },
-            { new: true, upsert: true, setDefaultsOnInsert: true }
+            { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
         )
 
         res.json({ success: true, message: "Name updated", user })

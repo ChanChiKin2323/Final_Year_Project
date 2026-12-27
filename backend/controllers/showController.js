@@ -111,7 +111,7 @@ const saveRating = async (movieId, userId, stars) => {
     await Rating.findOneAndUpdate(
         { user: userId, movie: movieId },
         { stars },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     )
     return ratingSummary(movieId, userId)
 }
@@ -533,7 +533,7 @@ export const addComment = async (req, res) => {
         await Comment.findOneAndUpdate(
             { user: userId, movie: movieId },
             { text, stars, name: profile.name, image: profile.image },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
         )
 
         const rating = await saveRating(movieId, userId, stars)
