@@ -43,10 +43,12 @@ const SeatLayout = () => {
       const { data } = await axios.get(`/api/booking/seats/${showId}`)
       if (data.success) {
         setOccupiedSeats(data.occupiedSeats)
+        return data.occupiedSeats
       }
     } catch (error) {
       console.error(error)
     }
+    return null
    }
 
    const handleSeatClick = (seatId) =>{
@@ -95,6 +97,11 @@ const SeatLayout = () => {
         scrollTo(0,0)
       } else {
         toast.error(data.message)
+        const latestOccupied = await getOccupiedSeats(selectedTime.showId)
+        if (latestOccupied) {
+          setSelectedSeats((prev) => prev.filter((seat) => !latestOccupied.includes(seat)))
+        }
+        setShowSummary(false)
       }
     } catch (error) {
       toast.error(error.message)

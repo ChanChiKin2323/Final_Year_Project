@@ -88,36 +88,48 @@ export const updateBooking = async (req, res) => {
     }
 }
 
-const syncOccupiedSeats = async (showId) => {
-    const remaining = await Booking.find({ show: showId, isRefunded: { $ne: true } })
-    const show = await Show.findById(showId)
-    if (!show) return
-    const occupiedSeats = {}
-    remaining.forEach((item) => {
-        (item.bookedSeats || []).forEach((seat) => {
-            occupiedSeats[seat] = item.user
-        })
+const releaseSeats = async (showId, seats = [], ownerUserId = null) => {
+    const validSeats = [...new Set((seats || []).filter((seat) => typeof seat === 'string' && seat.trim()))]
+    if (!showId || validSeats.length === 0) return
+
+    if (ownerUserId) {
+        await Promise.all(
+            validSeats.map((seat) =>
+                Show.updateOne(
+                    { _id: showId, [`occupiedSeats.${seat}`]: ownerUserId },
+                    { $unset: { [`occupiedSeats.${seat}`]: "" } }
+                )
+            )
+        )
+        return
+    }
+
+    const unsetFields = {}
+    validSeats.forEach((seat) => {
+        unsetFields[`occupiedSeats.${seat}`] = ""
     })
-    show.occupiedSeats = occupiedSeats
-    show.markModified('occupiedSeats')
-    await show.save()
+    await Show.updateOne({ _id: showId }, { $unset: unsetFields })
 }
 
 export const deleteBooking = async (req, res) => {
     try {
-        const booking = await Booking.findById(req.params.id)
+        const booking = await Booking.findOneAndDelete({
+            _id: req.params.id,
+            isRefunded: { $ne: true },
+            isPaid: { $ne: true },
+        })
         if (!booking) {
-            return res.json({ success: false, message: 'Booking not found' })
-        }
-        if (booking.isRefunded) {
-            return res.json({ success: false, message: 'Refunded bookings are already closed' })
-        }
-        if (booking.isPaid) {
+            const existing = await Booking.findById(req.params.id)
+            if (!existing) {
+                return res.json({ success: false, message: 'Booking not found' })
+            }
+            if (existing.isRefunded) {
+                return res.json({ success: false, message: 'Refunded bookings are already closed' })
+            }
             return res.json({ success: false, message: 'Paid bookings cannot be deleted. Refund them to the customer instead.' })
         }
 
-        await Booking.findByIdAndDelete(booking._id)
-        await syncOccupiedSeats(booking.show)
+        await releaseSeats(booking.show, booking.bookedSeats, booking.user)
 
         res.json({ success: true, message: 'Booking deleted' })
     } catch (error) {
@@ -129,22 +141,33 @@ export const deleteBooking = async (req, res) => {
 // original user and the seats go back on sale.
 export const refundBooking = async (req, res) => {
     try {
-        const booking = await Booking.findById(req.params.id)
+        const booking = await Booking.findOneAndUpdate(
+            {
+                _id: req.params.id,
+                isPaid: true,
+                isRefunded: { $ne: true },
+            },
+            {
+                $set: {
+                    isPaid: false,
+                    isRefunded: true,
+                    refundedAt: new Date(),
+                }
+            },
+            { returnDocument: 'after' }
+        )
         if (!booking) {
-            return res.json({ success: false, message: 'Booking not found' })
-        }
-        if (booking.isRefunded) {
-            return res.json({ success: false, message: 'This booking is already refunded' })
-        }
-        if (!booking.isPaid) {
+            const existing = await Booking.findById(req.params.id)
+            if (!existing) {
+                return res.json({ success: false, message: 'Booking not found' })
+            }
+            if (existing.isRefunded) {
+                return res.json({ success: false, message: 'This booking is already refunded' })
+            }
             return res.json({ success: false, message: 'Only paid bookings can be refunded. Delete unpaid ones instead.' })
         }
 
-        booking.isPaid = false
-        booking.isRefunded = true
-        booking.refundedAt = new Date()
-        await booking.save()
-        await syncOccupiedSeats(booking.show)
+        await releaseSeats(booking.show, booking.bookedSeats, booking.user)
 
         const show = await Show.findById(booking.show).populate('movie')
         const title = show?.movie?.title || 'a screening'

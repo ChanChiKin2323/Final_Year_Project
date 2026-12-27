@@ -50,21 +50,26 @@ const releaseSeatsAndDeleteBooking = inngest.createFunction(
         await step.sleepUntil("wait-for-10-minutes", tenMinutesLater);
 
         await step.run("check-payment-status", async () => {
-            const booking = await Booking.findById(event.data.bookingId)
-            if (!booking || booking.isPaid || booking.isRefunded) {
+            const booking = await Booking.findOneAndDelete({
+                _id: event.data.bookingId,
+                isPaid: { $ne: true },
+                isRefunded: { $ne: true },
+            })
+            if (!booking) {
                 return
             }
 
-            const show = await Show.findById(booking.show);
-            if (show) {
-                booking.bookedSeats.forEach((seat) => {
-                    delete show.occupiedSeats[seat]
-                });
-                show.markModified("occupiedSeats")
-                await show.save()
+            const seats = [...new Set((booking.bookedSeats || []).filter((seat) => typeof seat === 'string' && seat.trim()))]
+            if (seats.length > 0) {
+                await Promise.all(
+                    seats.map((seat) =>
+                        Show.updateOne(
+                            { _id: booking.show, [`occupiedSeats.${seat}`]: booking.user },
+                            { $unset: { [`occupiedSeats.${seat}`]: "" } }
+                        )
+                    )
+                )
             }
-
-            await Booking.findByIdAndDelete(booking._id)
         })
     }
 )

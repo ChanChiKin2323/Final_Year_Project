@@ -4,17 +4,33 @@ import Show from "../models/Show.js"
 import User from "../models/User.js";
 import { inngest } from "../inngest/index.js";
 
-const checkSeatsAvailability = async (showId, selectedSeats) => {
-    try {
-        const showData = await Show.findById(showId)
-        if (!showData) return false;
+const SEAT_ID_PATTERN = /^[A-Z]+[1-9]\d*$/
 
-        const occupiedSeats = showData.occupiedSeats;
-        return !selectedSeats.some((seat) => occupiedSeats[seat]);
-    } catch (error) {
-        console.log(error.message);
-        return false;
+const normalizeSelectedSeats = (selectedSeats) => {
+    if (!Array.isArray(selectedSeats) || selectedSeats.length === 0) {
+        return { error: "showId and selectedSeats are required" }
     }
+
+    const uniqueSeats = [...new Set(
+        selectedSeats.map((seat) => (typeof seat === 'string' ? seat.trim().toUpperCase() : seat))
+    )]
+
+    if (uniqueSeats.length === 0 || uniqueSeats.some((seat) => typeof seat !== 'string' || !SEAT_ID_PATTERN.test(seat))) {
+        return { error: "Invalid seat selection" }
+    }
+
+    return { seats: uniqueSeats }
+}
+
+const rollbackSeatLocks = async (showId, seats, userId) => {
+    await Promise.all(
+        seats.map((seat) =>
+            Show.updateOne(
+                { _id: showId, [`occupiedSeats.${seat}`]: userId },
+                { $unset: { [`occupiedSeats.${seat}`]: "" } }
+            )
+        )
+    )
 }
 
 export const createBooking = async (req, res) => {
@@ -25,22 +41,17 @@ export const createBooking = async (req, res) => {
         if (!userId) {
             return res.json({ success: false, message: "User is required. Sign in first." })
         }
-        if (!showId || !selectedSeats?.length) {
+        if (!showId) {
             return res.json({ success: false, message: "showId and selectedSeats are required" })
         }
 
-        const isAvailable = await checkSeatsAvailability(showId, selectedSeats)
-        if (!isAvailable) {
-            return res.json({ success: false, message: "Selected Seats are not available." })
+        const { seats: uniqueSeats, error: seatError } = normalizeSelectedSeats(selectedSeats)
+        if (seatError) {
+            return res.json({ success: false, message: seatError })
         }
 
-        const showData = await Show.findById(showId).populate('movie');
-        if (!showData) {
-            return res.json({ success: false, message: "Show not found" })
-        }
-
-        const user = await User.findById(userId)
-        if (!user) {
+        const existingUser = await User.findById(userId)
+        if (!existingUser) {
             let name = req.body.userName
             let email = req.body.userEmail
             let image = req.body.userImage
@@ -54,28 +65,56 @@ export const createBooking = async (req, res) => {
                 console.log('Clerk profile lookup skipped:', error.message)
             }
             const savedEmail = email || `${userId}@guest.local`
-            await User.create({
-                _id: userId,
-                name: name || "Guest User",
-                email: savedEmail,
-                image: image || "https://via.placeholder.com/100",
-                role: 'user',
-            })
+            await User.findByIdAndUpdate(
+                userId,
+                {
+                    $setOnInsert: {
+                        name: name || "Guest User",
+                        email: savedEmail,
+                        image: image || "https://via.placeholder.com/100",
+                        role: 'user',
+                    }
+                },
+                { upsert: true, returnDocument: "after" }
+            )
         }
 
-        const booking = await Booking.create({
-            user: userId,
-            show: showId,
-            amount: showData.showPrice * selectedSeats.length,
-            bookedSeats: selectedSeats
+        const seatFilter = { _id: showId }
+        const seatLock = {}
+        uniqueSeats.forEach((seat) => {
+            seatFilter[`occupiedSeats.${seat}`] = { $in: [null, false, ""] }
+            seatLock[`occupiedSeats.${seat}`] = userId
         })
 
-        selectedSeats.forEach((seat) => {
-            showData.occupiedSeats[seat] = userId;
-        })
+        const showData = await Show.findOneAndUpdate(
+            seatFilter,
+            { $set: seatLock },
+            { returnDocument: "after" }
+        )
+        if (!showData) {
+            const showExists = await Show.exists({ _id: showId })
+            if (!showExists) {
+                return res.json({ success: false, message: "Show not found" })
+            }
+            return res.json({ success: false, message: "Selected seats are already booked. Please choose another seat." })
+        }
 
-        showData.markModified('occupiedSeats');
-        await showData.save();
+        let booking
+        try {
+            booking = await Booking.create({
+                user: userId,
+                show: showId,
+                amount: showData.showPrice * uniqueSeats.length,
+                bookedSeats: uniqueSeats
+            })
+        } catch (bookingError) {
+            try {
+                await rollbackSeatLocks(showId, uniqueSeats, userId)
+            } catch (rollbackError) {
+                console.log('Seat rollback failed:', rollbackError.message)
+            }
+            throw bookingError
+        }
 
         try {
             await inngest.send({
@@ -134,33 +173,18 @@ export const payBooking = async (req, res) => {
     }
 }
 
-const rebuildOccupiedSeats = async (showId) => {
-    const showData = await Show.findById(showId)
-    if (!showData) return null
-
-    const bookings = await Booking.find({ show: showId, isRefunded: { $ne: true } })
-    const occupiedSeats = {}
-    bookings.forEach((item) => {
-        (item.bookedSeats || []).forEach((seat) => {
-            occupiedSeats[seat] = item.user
-        })
-    })
-
-    showData.occupiedSeats = occupiedSeats
-    showData.markModified('occupiedSeats')
-    await showData.save()
-    return occupiedSeats
-}
-
 export const getOccupiedSeats = async (req, res) => {
     try {
         const { showId } = req.params;
-        const occupiedSeats = await rebuildOccupiedSeats(showId)
-        if (!occupiedSeats) {
+        const showData = await Show.findById(showId).select('occupiedSeats').lean()
+        if (!showData) {
             return res.json({ success: false, message: "Show not found" })
         }
 
-        res.json({ success: true, occupiedSeats: Object.keys(occupiedSeats) })
+        const occupiedSeatsMap = showData.occupiedSeats || {}
+        const occupiedSeats = Object.keys(occupiedSeatsMap).filter((seat) => Boolean(occupiedSeatsMap[seat]))
+
+        res.json({ success: true, occupiedSeats })
     } catch (error) {
         console.log(error.message);
         res.json({ success: false, message: error.message })
